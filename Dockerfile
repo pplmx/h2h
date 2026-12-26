@@ -8,7 +8,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /usr/local/bin/h2h .
 
-FROM alpine:3.22
+FROM alpine:3.25
 
 COPY --from=builder /usr/local/bin/h2h /usr/local/bin/h2h
 ENTRYPOINT ["h2h"]

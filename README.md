@@ -20,7 +20,7 @@ preserving the directory layout and the post body byte for byte.
 
 ## Installation
 
-Requires Go 1.24 or newer.
+Requires Go 1.26 or newer.
 
 ```shell
 go install github.com/pplmx/h2h@latest

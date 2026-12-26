@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1](https://github.com/pplmx/h2h/compare/v0.2.0..v0.2.1) - 2026-12-26
+
+### 🐛 Bug Fixes
+
+- *(ci)* Expand image version tag before buildx - ([0c4a4c5](https://github.com/pplmx/h2h/commit/0c4a4c584b4aca8309986ba13f0dcffc07fe9796))
+
+
 ## [0.2.0](https://github.com/pplmx/h2h/compare/v0.1.2..v0.2.0) - 2026-12-26
 
 ### 🐛 Bug Fixes

@@ -39,6 +39,7 @@ The tool processes Markdown files with either Hexo or Hugo FrontMatter and conve
 Converted files are written to the specified destination directory.
 
 By default, it converts from Hexo to Hugo format using YAML.`,
+		Args: cobra.NoArgs,
 		RunE: runConversion,
 	}
 }
@@ -52,12 +53,17 @@ func initFlags() {
 	flags.StringVar(&config.FileExtension, "file-extension", config.FileExtension, "file extension for Markdown files")
 	flags.IntVar(&config.MaxConcurrency, "max-concurrency", config.MaxConcurrency, "maximum number of concurrent file conversions")
 	flags.StringVar((*string)(&config.ConversionDirection), "direction", string(config.ConversionDirection), "conversion direction (hexo2hugo or hugo2hexo)")
+	flags.StringVar(&config.Timezone, "timezone", config.Timezone, "timezone for timezone-less dates (IANA name, e.g. Asia/Shanghai)")
 
 	cobra.CheckErr(rootCmd.MarkFlagRequired("src"))
 	cobra.CheckErr(rootCmd.MarkFlagRequired("dst"))
 }
 
 func runConversion(cmd *cobra.Command, args []string) error {
+	if err := config.Validate(); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+
 	fmt.Printf("Starting conversion from [%s] to [%s] format, direction: %s, output will be written to [%s]\n",
 		config.SourceFormat, config.TargetFormat, config.ConversionDirection, dstDir)
 

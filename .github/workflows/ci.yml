@@ -16,10 +16,13 @@ jobs:
             -   name: Set up Go
                 uses: actions/setup-go@v7
                 with:
-                    go-version: 'stable'
+                    go-version-file: go.mod
 
             -   name: Build
-                run: make init && make build
+                run: |
+                    test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+                    go vet ./...
+                    make build
 
             -   name: Test
-                run: make test
+                run: go test -race ./...

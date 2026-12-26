@@ -1,4 +1,4 @@
-.PHONY: help init image run build test bench
+.PHONY: help init fmt lint image run build test bench
 .DEFAULT_GOAL := help
 
 APP_NAME := h2h
@@ -6,11 +6,16 @@ APP_PATH=.
 
 # init
 init:
-	@go mod tidy; go get -u ./...
+	@go mod download
 
 # fmt
 fmt:
-	@goimports -l -w $(APP_PATH)
+	@gofmt -w .
+
+# lint
+lint:
+	@go vet ./...
+	@test -z "$$(gofmt -l .)"
 
 # build image
 image:
@@ -26,7 +31,7 @@ build:
 
 # test
 test:
-	@go test -v ./...
+	@go test -race -v ./...
 
 # bench
 bench:

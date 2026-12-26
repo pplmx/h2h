@@ -2,39 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.2.0](https://github.com/pplmx/h2h/compare/v0.1.2..v0.2.0) - 2026-12-26
 
-### Added
+### 🐛 Bug Fixes
 
-- Add `--timezone` flag to interpret timezone-less YAML and TOML dates in an
-  IANA timezone (default UTC), keeping the wall-clock time and emitting an
-  explicit offset.
-- Add unit tests covering TOML front matter, key mappings, delimiters,
-  timezone handling, configuration validation, and atomic output.
+- *(convert)* Harden front matter conversion - ([8491c89](https://github.com/pplmx/h2h/commit/8491c89ab2d594575daacc2d7724d74a9a8fe3e7))
+- *(deps)* Update module github.com/burntsushi/toml to v1.6.0 - ([0ff0ba7](https://github.com/pplmx/h2h/commit/0ff0ba70f0295d02a375ac4426b1ebb6a7692250))
+- *(deps)* Update module github.com/stretchr/testify to v1.12.0 - ([bc364d8](https://github.com/pplmx/h2h/commit/bc364d8a54c54ae2742e404e4ac01edf297c29b4))
+- *(deps)* Update module github.com/spf13/cobra to v1.10.2 - ([fbc8ac7](https://github.com/pplmx/h2h/commit/fbc8ac75cda62da89f937f04efad7b86072692e4))
+- *(deps)* Update module github.com/stretchr/testify to v1.11.1 - ([f67d7ca](https://github.com/pplmx/h2h/commit/f67d7cafe21931d2541fc70315006fa111dc8b3a))
+- *(deps)* Update module golang.org/x/sync to v0.17.0 - ([f3b47f5](https://github.com/pplmx/h2h/commit/f3b47f5033bf4f1f803f309ca5d1efed1d4f5fa1))
+- *(deps)* Update module github.com/spf13/cobra to v1.10.1 - ([0d414fc](https://github.com/pplmx/h2h/commit/0d414fcb3864489cc895aa3cbd823c8c3cf23777))
 
-### Changed
+### 📚 Documentation
 
-- Preserve numeric ordering when mapping `sticky` to Hugo `weight` and back by
-  negating the value (Hexo ranks higher values first, Hugo lower values first).
-- Detect conflicting front matter keys after mapping instead of silently
-  overwriting one of them.
-- CI uses `go-version-file`, runs `go vet`, `gofmt` check, and `go test -race`.
-- Replace the incomplete Dockerfile with a multi-stage build; fix Docker
-  workflow tag matching and permissions; run the image with `--help` smoke test.
-- Build from the repository without running `go get -u` in `make init`.
+- Document actual CLI behavior and conversion rules - ([04d630f](https://github.com/pplmx/h2h/commit/04d630f8ebb297b485bc3269260b4dc1042fb232))
 
-### Fixed
+### 🧪 Testing
 
-- Read TOML front matter delimited by `+++` and write TOML output with `+++`
-  delimiters.
-- Parse front matter delimiters only on their own line so values containing
-  `---` are not truncated.
-- Reject invalid conversion direction, formats, non-positive concurrency, and
-  empty file extension instead of failing silently or hanging.
-- Write output through a temporary file and rename on success so a failed
-  conversion does not truncate or delete an existing destination file.
-- Skip the destination directory when it is inside the source directory to
-  avoid converting previous output recursively.
+- *(integration)* Enhance TestFile handling and simplify test setup - ([0653355](https://github.com/pplmx/h2h/commit/065335592eff0cac8f04907731a597439d934614))
+- Optimize the test - ([484dd3f](https://github.com/pplmx/h2h/commit/484dd3f83c16569cadb4f1905ba1af75653b3573))
+
+### ⚙️ Miscellaneous Tasks
+
+- *(config)* Migrate config .github/renovate.json - ([1de7d64](https://github.com/pplmx/h2h/commit/1de7d644ddfbc72c5209a36c5a8efa6f959b4cd0))
+- Del .github/dependabot.yml - ([99bfe5f](https://github.com/pplmx/h2h/commit/99bfe5fd273fde218e99e429ec20d1e941812ede))
+
+### Build
+
+- *(ci)* Repair container, workflows, and tooling - ([b7a185e](https://github.com/pplmx/h2h/commit/b7a185e959ef6e721834448e393ce18935b0baca))
+- *(deps)* Update the version - ([a898f90](https://github.com/pplmx/h2h/commit/a898f901a67e52bbadcadd8967bcd4ffaf41c619))
+
+## New Contributors ❤️
+
+* @renovate[bot] made their first contribution in [#29](https://github.com/pplmx/h2h/pull/29)
 
 ## [0.1.2](https://github.com/pplmx/h2h/compare/v0.1.1..v0.1.2) - 2025-03-22
 
@@ -53,15 +54,16 @@ All notable changes to this project will be documented in this file.
 
 - *(deps)* Update the package - ([8234fd5](https://github.com/pplmx/h2h/commit/8234fd57dbf968881298a1956eec5df433694aac))
 
+
 ## [0.1.1](https://github.com/pplmx/h2h/compare/v0.1.0..v0.1.1) - 2025-01-23
 
 ### 🚀 Features
 
 - *(convert)* Add support for Hexo sticky posts - ([d826ff3](https://github.com/pplmx/h2h/commit/d826ff3dbe9cc6d57e786624c402de5d98255eed))
 
-## New Contributors (0.1.1) ❤️
+## New Contributors ❤️
 
-- @github-actions[bot] made their first contribution
+* @github-actions[bot] made their first contribution
 
 ## [0.1.0] - 2024-10-20
 
@@ -121,8 +123,8 @@ All notable changes to this project will be documented in this file.
 - Sync the deps - ([cc2956e](https://github.com/pplmx/h2h/commit/cc2956ef37c4de00896c1b2db79dcabd625a9d5f))
 - Add basic config for project - ([43e9dcb](https://github.com/pplmx/h2h/commit/43e9dcb6dd88c7321c99196d1e2f45e1f013f66f))
 
-## New Contributors (0.1.0) ❤️
+## New Contributors ❤️
 
-- @pplmx made their first contribution
+* @pplmx made their first contribution
 
 <!-- generated by git-cliff -->

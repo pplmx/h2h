@@ -38,6 +38,8 @@ go test ./internal -run TestConvertFrontMatter
 
 ## Releases
 
-Pushing a `v*.*.*` tag runs the release and container workflows. Changelog
-sections are generated from Conventional Commits; add notable changes under
-the `Unreleased` heading in `CHANGELOG.md` as part of your change.
+Pushing a `v*.*.*` tag runs the release and container workflows. Release notes
+are generated from Conventional Commits and published on GitHub Releases; the
+repository does not maintain a generated changelog file. Write commit messages
+as [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) so
+the generated notes remain useful.

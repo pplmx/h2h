@@ -6,39 +6,10 @@ on:
             - "v*.*.*"
 
 jobs:
-    changelog:
-        runs-on: ubuntu-latest
-        steps:
-            -   name: Checkout Code
-                uses: actions/checkout@v7
-                with:
-                    fetch-depth: 0
-
-            -   name: Get Tag Version
-                id: tag_version
-                run: echo "CURRENT_TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
-
-            -   name: Generate Full Changelog
-                uses: orhun/git-cliff-action@v4
-                with:
-                    config: cliff.toml
-                    args: --verbose
-                env:
-                    OUTPUT: CHANGELOG.md
-                    GITHUB_REPO: ${{ github.repository }}
-
-            -   name: Commit Changelog
-                run: |
-                    git config user.name 'github-actions[bot]'
-                    git config user.email 'github-actions[bot]@users.noreply.github.com'
-                    set +e
-                    git switch main
-                    git add CHANGELOG.md
-                    git commit -m "chore(release-bot): prepare for release notes on ${CURRENT_TAG}"
-                    git push
-
     release:
         runs-on: ubuntu-latest
+        permissions:
+            contents: write
         steps:
             -   name: Checkout Code
                 uses: actions/checkout@v7
@@ -46,15 +17,14 @@ jobs:
                     fetch-depth: 0
 
             -   name: Generate Latest Release Notes
-                id: latest_release_notes
                 uses: orhun/git-cliff-action@v4
                 with:
                     config: cliff.toml
                     args: --latest --strip all
                 env:
-                    OUTPUT: CHANGELOG.txt
+                    OUTPUT: release-notes.md
 
             -   name: Create GitHub Release
                 uses: softprops/action-gh-release@v3
                 with:
-                    body_path: CHANGELOG.txt
+                    body_path: release-notes.md

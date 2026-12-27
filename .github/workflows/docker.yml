@@ -46,6 +46,12 @@ jobs:
                 run: |
                     docker run --rm ghcr.io/pplmx/h2h:latest --help
                     docker run --rm "ghcr.io/pplmx/h2h:${VERSION}" --help
+                    smoke_dir="$(mktemp -d)"
+                    mkdir -p "$smoke_dir/src" "$smoke_dir/dst"
+                    printf -- '---\ntitle: Smoke\ndate: 2024-01-02 03:04:05\n---\n\nBody\n' > "$smoke_dir/src/post.md"
+                    chmod -R a+rwX "$smoke_dir"
+                    docker run --rm --network none -v "$smoke_dir:/work" ghcr.io/pplmx/h2h:latest --src /work/src --dst /work/dst --timezone Asia/Shanghai
+                    grep -q 'date: 2024-01-02T03:04:05+08:00' "$smoke_dir/dst/post.md"
             -
                 name: Build and Push
                 uses: docker/build-push-action@v7

@@ -26,3 +26,13 @@ jobs:
 
             -   name: Test
                 run: go test -race ./...
+
+            -   name: Container timezone smoke
+                run: |
+                    docker build -t h2h:ci .
+                    smoke_dir="$(mktemp -d)"
+                    mkdir -p "$smoke_dir/src" "$smoke_dir/dst"
+                    printf -- '---\ntitle: Smoke\ndate: 2024-01-02 03:04:05\n---\n\nBody\n' > "$smoke_dir/src/post.md"
+                    chmod -R a+rwX "$smoke_dir"
+                    docker run --rm --network none -v "$smoke_dir:/work" h2h:ci --src /work/src --dst /work/dst --timezone Asia/Shanghai
+                    grep -q 'date: 2024-01-02T03:04:05+08:00' "$smoke_dir/dst/post.md"

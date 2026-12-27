@@ -1,6 +1,10 @@
 package main
 
-import "github.com/pplmx/h2h/cmd"
+import (
+	_ "time/tzdata"
+
+	"github.com/pplmx/h2h/cmd"
+)
 
 func main() {
 	cmd.Execute()

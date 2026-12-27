@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pplmx/h2h/internal"
 	"github.com/spf13/cobra"
@@ -18,7 +19,6 @@ var (
 
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -39,8 +39,9 @@ The tool processes Markdown files with either Hexo or Hugo FrontMatter and conve
 Converted files are written to the specified destination directory.
 
 By default, it converts from Hexo to Hugo format using YAML.`,
-		Args: cobra.NoArgs,
-		RunE: runConversion,
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE:         runConversion,
 	}
 }
 
@@ -62,6 +63,12 @@ func initFlags() {
 func runConversion(cmd *cobra.Command, args []string) error {
 	if err := config.Validate(); err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	if strings.TrimSpace(srcDir) == "" {
+		return fmt.Errorf("invalid configuration: source directory must not be empty")
+	}
+	if strings.TrimSpace(dstDir) == "" {
+		return fmt.Errorf("invalid configuration: destination directory must not be empty")
 	}
 
 	fmt.Printf("Starting conversion from [%s] to [%s] format, direction: %s, output will be written to [%s]\n",

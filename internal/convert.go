@@ -48,6 +48,8 @@ var (
 	ErrInvalidConcurrency   = errors.New("max concurrency must be greater than zero")
 	ErrInvalidFileExtension = errors.New("file extension must not be empty")
 	ErrInvalidTimezone      = errors.New("invalid timezone")
+	ErrNumericOverflow      = errors.New("numeric overflow")
+	ErrInvalidPath          = errors.New("invalid path")
 )
 
 // Config holds the conversion configuration
@@ -71,13 +73,76 @@ func (c *Config) Validate() error {
 	if c.MaxConcurrency < 1 {
 		return fmt.Errorf("%w: %d", ErrInvalidConcurrency, c.MaxConcurrency)
 	}
-	if c.FileExtension == "" {
-		return ErrInvalidFileExtension
+	extension, err := normalizeFileExtension(c.FileExtension)
+	if err != nil {
+		return err
 	}
+	c.FileExtension = extension
 	if _, err := resolveTimezone(c.Timezone); err != nil {
 		return err
 	}
 	return nil
+}
+
+func normalizeFileExtension(extension string) (string, error) {
+	extension = strings.TrimSpace(extension)
+	if extension == "" {
+		return "", ErrInvalidFileExtension
+	}
+	extension = strings.TrimPrefix(extension, ".")
+	if extension == "" || strings.HasPrefix(extension, ".") || strings.ContainsAny(extension, "/\\ \t\r\n") {
+		return "", fmt.Errorf("%w: %q", ErrInvalidFileExtension, extension)
+	}
+	return "." + extension, nil
+}
+
+func validateDirectories(srcDir, dstDir string) (string, string, error) {
+	if strings.TrimSpace(srcDir) == "" {
+		return "", "", fmt.Errorf("%w: source directory must not be empty", ErrInvalidPath)
+	}
+	if strings.TrimSpace(dstDir) == "" {
+		return "", "", fmt.Errorf("%w: destination directory must not be empty", ErrInvalidPath)
+	}
+
+	srcAbs, err := filepath.Abs(srcDir)
+	if err != nil {
+		return "", "", fmt.Errorf("getting absolute source path: %w", err)
+	}
+	dstAbs, err := filepath.Abs(dstDir)
+	if err != nil {
+		return "", "", fmt.Errorf("getting absolute destination path: %w", err)
+	}
+
+	srcInfo, err := os.Stat(srcAbs)
+	if err != nil {
+		return "", "", fmt.Errorf("stat source directory %s: %w", srcDir, err)
+	}
+	if !srcInfo.IsDir() {
+		return "", "", fmt.Errorf("%w: source %s is not a directory", ErrInvalidPath, srcDir)
+	}
+	if samePath(srcAbs, dstAbs) {
+		return "", "", fmt.Errorf("%w: source and destination must differ (%s)", ErrInvalidPath, srcAbs)
+	}
+
+	if info, err := os.Stat(dstAbs); err == nil {
+		if !info.IsDir() {
+			return "", "", fmt.Errorf("%w: destination %s exists and is not a directory", ErrInvalidPath, dstDir)
+		}
+		if os.SameFile(srcInfo, info) {
+			return "", "", fmt.Errorf("%w: source and destination must differ (%s)", ErrInvalidPath, srcDir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", "", fmt.Errorf("stat destination directory %s: %w", dstDir, err)
+	}
+
+	return srcAbs, dstAbs, nil
+}
+
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 // ConversionError wraps errors that occur during conversion
@@ -276,7 +341,9 @@ func splitFrontMatter(content, delimiter string) (string, string, error) {
 		if line == delimiter {
 			body := ""
 			if end < len(rest) {
-				body = rest[end:]
+				// Drop the newline that terminates the closing delimiter line;
+				// the returned body starts at the first byte after that line.
+				body = rest[end+1:]
 			}
 			return rest[:offset], body, nil
 		}
@@ -286,6 +353,40 @@ func splitFrontMatter(content, delimiter string) (string, string, error) {
 		offset = end + 1
 	}
 	return "", "", ErrInvalidMarkdown
+}
+
+// normalizeBodySpacing applies the output spacing contract: bodies with one or
+// two leading line breaks after the closing delimiter line get two extra
+// newlines (preserving the historical 1->3 and 2->4 layouts); bodies with zero
+// or three or more leading line breaks are preserved. All non-leading body
+// bytes are left untouched.
+func normalizeBodySpacing(body string) string {
+	leading := countLeadingLineBreaks(body)
+	if leading == 0 || leading >= 3 {
+		return body
+	}
+	newline := "\n"
+	if strings.HasPrefix(body, "\r\n") {
+		newline = "\r\n"
+	}
+	return strings.Repeat(newline, 2) + body
+}
+
+func countLeadingLineBreaks(body string) int {
+	count := 0
+	for i := 0; i < len(body); {
+		switch {
+		case body[i] == '\n':
+			count++
+			i++
+		case body[i] == '\r' && i+1 < len(body) && body[i+1] == '\n':
+			count++
+			i += 2
+		default:
+			return count
+		}
+	}
+	return count
 }
 
 // ConvertFrontMatter converts front matter between formats
@@ -326,6 +427,12 @@ func (fmc *FrontMatterConverter) ConvertFrontMatter(frontMatter string) (string,
 		convertedMap[targetKey] = value
 	}
 
+	if fmc.targetFormat == FormatTOML {
+		if err := rejectNilValues(convertedMap, ""); err != nil {
+			return "", fmt.Errorf("marshaling front matter: %w", err)
+		}
+	}
+
 	// Convert to target format
 	var buf bytes.Buffer
 	if err := fmc.targetHandler.Marshal(&buf, convertedMap); err != nil {
@@ -346,9 +453,7 @@ func (fmc *FrontMatterConverter) unmarshalFrontMatter(data []byte, out *map[stri
 			return err
 		}
 		for key, value := range *out {
-			if t, ok := value.(time.Time); ok {
-				(*out)[key] = convertLocalTime(t, location)
-			}
+			(*out)[key] = convertTOMLTimes(value, location)
 		}
 		return nil
 	}
@@ -357,41 +462,130 @@ func (fmc *FrontMatterConverter) unmarshalFrontMatter(data []byte, out *map[stri
 	if err := yaml.Unmarshal(data, &node); err != nil {
 		return err
 	}
-	if node.Kind == 0 {
+	if node.Kind == 0 || len(node.Content) == 0 {
 		*out = map[string]interface{}{}
 		return nil
-	}
-	if err := node.Decode(out); err != nil {
-		return err
 	}
 	if node.Content[0].Kind != yaml.MappingNode {
 		return fmt.Errorf("front matter must be a mapping")
 	}
-	content := node.Content[0].Content
-	for i := 0; i+1 < len(content); i += 2 {
-		key := content[i].Value
-		value := content[i+1]
-		if value.Kind != yaml.ScalarNode || value.Tag != "!!timestamp" {
-			continue
+	if err := rewriteYAMLTimestamps(node.Content[0], location, make(map[*yaml.Node]bool)); err != nil {
+		return err
+	}
+	if err := node.Decode(out); err != nil {
+		return err
+	}
+	return nil
+}
+
+func convertTOMLTimes(value interface{}, location *time.Location) interface{} {
+	switch v := value.(type) {
+	case time.Time:
+		return convertLocalTime(v, location)
+	case map[string]interface{}:
+		for key, child := range v {
+			v[key] = convertTOMLTimes(child, location)
 		}
-		parsed, err := parseYAMLTimestamp(value.Value, location)
+		return v
+	case []interface{}:
+		for i, child := range v {
+			v[i] = convertTOMLTimes(child, location)
+		}
+		return v
+	case []map[string]interface{}:
+		for i := range v {
+			v[i] = convertTOMLTimes(v[i], location).(map[string]interface{})
+		}
+		return v
+	default:
+		return value
+	}
+}
+
+func rewriteYAMLTimestamps(node *yaml.Node, location *time.Location, visited map[*yaml.Node]bool) error {
+	if node == nil || visited[node] {
+		return nil
+	}
+	visited[node] = true
+	if node.Kind == yaml.AliasNode {
+		return rewriteYAMLTimestamps(node.Alias, location, visited)
+	}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!timestamp" {
+		parsed, err := parseYAMLTimestamp(node.Value, location)
 		if err != nil {
-			return fmt.Errorf("parsing timestamp %q: %w", value.Value, err)
+			return fmt.Errorf("parsing timestamp %q: %w", node.Value, err)
 		}
-		(*out)[key] = parsed
+		node.Value = parsed.Format(time.RFC3339Nano)
+		return nil
+	}
+	for _, child := range node.Content {
+		if err := rewriteYAMLTimestamps(child, location, visited); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rejectNilValues(value interface{}, path string) error {
+	if value == nil {
+		if path == "" {
+			path = "(root)"
+		}
+		return fmt.Errorf("TOML cannot represent nil value at %s", path)
+	}
+	switch v := value.(type) {
+	case map[string]interface{}:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			childPath := key
+			if path != "" {
+				childPath = path + "." + key
+			}
+			if err := rejectNilValues(v[key], childPath); err != nil {
+				return err
+			}
+		}
+	case []interface{}:
+		for i, child := range v {
+			childPath := fmt.Sprintf("%s[%d]", path, i)
+			if err := rejectNilValues(child, childPath); err != nil {
+				return err
+			}
+		}
+	case []map[string]interface{}:
+		for i, child := range v {
+			childPath := fmt.Sprintf("%s[%d]", path, i)
+			if err := rejectNilValues(child, childPath); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
 
 var timestampLayouts = []string{
 	time.RFC3339Nano,
+	"2006-1-2T15:04:05.999999999Z07:00",
+	"2006-1-2t15:04:05.999999999Z07:00",
 	"2006-01-02 15:04:05Z07:00",
 	"2006-01-02 15:04:05 -0700",
 	"2006-01-02 15:04:05",
 	"2006-01-02T15:04:05",
 	"2006-01-02 15:04",
 	"2006-01-02T15:04",
+	"2006-1-2 15:04Z07:00",
+	"2006-1-2T15:04Z07:00",
+	"2006-1-2 15:04:05.999999999",
+	"2006-1-2 15:04:05",
+	"2006-1-2T15:04:05",
+	"2006-1-2 15:04",
+	"2006-1-2T15:04",
 	"2006-01-02",
+	"2006-1-2",
 }
 
 func parseYAMLTimestamp(value string, location *time.Location) (time.Time, error) {
@@ -428,25 +622,40 @@ func convertLocalTime(value time.Time, location *time.Location) time.Time {
 func negateNumber(value interface{}) (interface{}, error) {
 	switch v := value.(type) {
 	case int:
+		if v != 0 && -v == v {
+			return nil, fmt.Errorf("%w: cannot negate %d", ErrNumericOverflow, v)
+		}
 		return -v, nil
 	case int8:
+		if v != 0 && -v == v {
+			return nil, fmt.Errorf("%w: cannot negate %d", ErrNumericOverflow, v)
+		}
 		return -v, nil
 	case int16:
+		if v != 0 && -v == v {
+			return nil, fmt.Errorf("%w: cannot negate %d", ErrNumericOverflow, v)
+		}
 		return -v, nil
 	case int32:
+		if v != 0 && -v == v {
+			return nil, fmt.Errorf("%w: cannot negate %d", ErrNumericOverflow, v)
+		}
 		return -v, nil
 	case int64:
+		if v != 0 && -v == v {
+			return nil, fmt.Errorf("%w: cannot negate %d", ErrNumericOverflow, v)
+		}
 		return -v, nil
 	case uint:
-		return -int64(v), nil
+		return negateUint(uint64(v))
 	case uint8:
-		return -int64(v), nil
+		return negateUint(uint64(v))
 	case uint16:
-		return -int64(v), nil
+		return negateUint(uint64(v))
 	case uint32:
-		return -int64(v), nil
+		return negateUint(uint64(v))
 	case uint64:
-		return -int64(v), nil
+		return negateUint(v)
 	case float32:
 		return -v, nil
 	case float64:
@@ -454,6 +663,13 @@ func negateNumber(value interface{}) (interface{}, error) {
 	default:
 		return nil, fmt.Errorf("expected a number, got %T", value)
 	}
+}
+
+func negateUint(value uint64) (interface{}, error) {
+	if value > uint64(^uint64(0)>>1) {
+		return nil, fmt.Errorf("%w: cannot negate %d", ErrNumericOverflow, value)
+	}
+	return -int64(value), nil
 }
 
 // MarkdownConverter handles Markdown file conversion
@@ -483,20 +699,18 @@ func (mc *MarkdownConverter) ConvertMarkdown(r io.Reader, w io.Writer) error {
 		return err
 	}
 
-	convertedFrontMatter, err := mc.fmc.ConvertFrontMatter(strings.TrimSpace(frontMatter))
+	convertedFrontMatter, err := mc.fmc.ConvertFrontMatter(frontMatter)
 	if err != nil {
 		return fmt.Errorf("converting front matter: %w", err)
 	}
+
+	body = normalizeBodySpacing(body)
 
 	writer := bufio.NewWriter(w)
 	if _, err := writer.WriteString(convertedFrontMatter); err != nil {
 		return err
 	}
-
-	// Preserve the historical output layout: the converted front matter is
-	// followed by two newlines, then the original body starting at the closing
-	// delimiter line break.
-	if _, err := writer.WriteString("\n\n"); err != nil {
+	if _, err := writer.WriteString("\n"); err != nil {
 		return err
 	}
 
@@ -517,6 +731,9 @@ type FileProcessor struct {
 
 // NewFileProcessor creates a new FileProcessor
 func NewFileProcessor(converter *MarkdownConverter, srcDir, dstDir, fileExt string) *FileProcessor {
+	if normalized, err := normalizeFileExtension(fileExt); err == nil {
+		fileExt = normalized
+	}
 	return &FileProcessor{
 		converter: converter,
 		srcDir:    srcDir,
@@ -605,19 +822,19 @@ func ConvertPosts(srcDir, dstDir string, cfg *Config) error {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
 
-	// Ensure destination directory exists
-	if err := os.MkdirAll(dstDir, 0755); err != nil {
-		return fmt.Errorf("creating destination directory %s: %w", dstDir, err)
-	}
-
 	// Create converter
 	converter, err := NewMarkdownConverter(cfg)
 	if err != nil {
 		return fmt.Errorf("creating markdown converter: %w", err)
 	}
 
+	srcAbs, dstAbs, err := validateDirectories(srcDir, dstDir)
+	if err != nil {
+		return err
+	}
+
 	// Create file processor
-	processor := NewFileProcessor(converter, srcDir, dstDir, cfg.FileExtension)
+	processor := NewFileProcessor(converter, srcAbs, dstAbs, cfg.FileExtension)
 
 	// Setup error handling
 	var (
@@ -634,22 +851,13 @@ func ConvertPosts(srcDir, dstDir string, cfg *Config) error {
 
 	// Collect matching files first to avoid file system bottlenecks
 	var files []string
-	srcAbs, err := filepath.Abs(srcDir)
-	if err != nil {
-		return fmt.Errorf("getting absolute source path: %w", err)
-	}
-	dstAbs, err := filepath.Abs(dstDir)
-	if err != nil {
-		return fmt.Errorf("getting absolute destination path: %w", err)
-	}
-	err = filepath.WalkDir(srcDir, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(srcAbs, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 
 		if d.IsDir() {
-			absPath, absErr := filepath.Abs(path)
-			if absErr == nil && dstAbs != srcAbs && absPath == dstAbs {
+			if dstAbs != srcAbs && path == dstAbs {
 				return filepath.SkipDir
 			}
 			return nil
@@ -663,6 +871,15 @@ func ConvertPosts(srcDir, dstDir string, cfg *Config) error {
 
 	if err != nil {
 		return fmt.Errorf("walking source directory %s: %w", srcDir, err)
+	}
+
+	// Ensure destination directory exists only after all validation and source
+	// walking succeed, so rejected runs leave no destination side effects.
+	if err := os.MkdirAll(dstAbs, 0755); err != nil {
+		return fmt.Errorf("creating destination directory %s: %w", dstDir, err)
+	}
+	if len(files) == 0 {
+		fmt.Fprintf(os.Stderr, "Warning: no files matching extension %q found under %s\n", cfg.FileExtension, srcDir)
 	}
 
 	// Process files concurrently

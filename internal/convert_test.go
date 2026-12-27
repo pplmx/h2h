@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +73,94 @@ func TestConvertFrontMatterDelimitersByTargetFormat(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, TOMLFrontMatterDelimiter) {
 		t.Fatalf("expected TOML closing delimiter, got %q", out)
+	}
+}
+
+func TestConvertMarkdownBodySpacingContract(t *testing.T) {
+	mc, err := NewMarkdownConverter(defaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		body     string
+		wantBody string
+	}{
+		{"one newline", "\nBody\n", "\n\n\nBody\n"},
+		{"two newlines", "\n\nBody\n", "\n\n\n\nBody\n"},
+		{"three newlines preserved", "\n\n\nBody\n", "\n\n\nBody\n"},
+		{"four newlines preserved", "\n\n\n\nBody\n", "\n\n\n\nBody\n"},
+		{"no leading newline preserved", "Body\n", "Body\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "---\ntitle: Post\n---\n" + tc.body
+			var out strings.Builder
+			if err := mc.ConvertMarkdown(strings.NewReader(src), &out); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(out.String(), tc.wantBody) {
+				t.Fatalf("body spacing mismatch:\nwant suffix %q\ngot %q", tc.wantBody, out.String())
+			}
+		})
+	}
+}
+
+func TestConvertMarkdownIdempotent(t *testing.T) {
+	mc, err := NewMarkdownConverter(defaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := "---\ntitle: Post\ndate: 2024-01-01 00:00:00\n---\n\nBody\n\n---\n"
+
+	var first strings.Builder
+	if err := mc.ConvertMarkdown(strings.NewReader(src), &first); err != nil {
+		t.Fatal(err)
+	}
+	var second strings.Builder
+	if err := mc.ConvertMarkdown(strings.NewReader(first.String()), &second); err != nil {
+		t.Fatal(err)
+	}
+	if first.String() != second.String() {
+		t.Fatalf("conversion is not idempotent:\nfirst:  %q\nsecond: %q", first.String(), second.String())
+	}
+}
+
+func TestConvertMarkdownPreservesYAMLBlockScalarTrailingNewline(t *testing.T) {
+	mc, err := NewMarkdownConverter(defaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := "---\ndescription: |\n  line1\n  line2\n\n---\n\nBody\n"
+	var out strings.Builder
+	if err := mc.ConvertMarkdown(strings.NewReader(src), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "description: |\n    line1\n    line2\n") {
+		t.Fatalf("block scalar changed:\n%s", out.String())
+	}
+}
+
+func TestConvertMarkdownCRLFPreservesLineEndings(t *testing.T) {
+	mc, err := NewMarkdownConverter(defaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := "---\r\ntitle: Post\r\n---\r\n\r\nBody\r\n"
+	var first strings.Builder
+	if err := mc.ConvertMarkdown(strings.NewReader(src), &first); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(first.String(), "---\n\r\n\r\n\r\nBody\r\n") {
+		t.Fatalf("unexpected CRLF output: %q", first.String())
+	}
+	var second strings.Builder
+	if err := mc.ConvertMarkdown(strings.NewReader(first.String()), &second); err != nil {
+		t.Fatal(err)
+	}
+	if first.String() != second.String() {
+		t.Fatalf("CRLF conversion is not idempotent:\nfirst:  %q\nsecond: %q", first.String(), second.String())
 	}
 }
 
@@ -300,12 +390,215 @@ func TestConvertFrontMatterTOMLTimezone(t *testing.T) {
 	}
 }
 
+func TestConvertFrontMatterNestedTimezone(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	cfg := defaultConfig()
+	cfg.Timezone = "Asia/Shanghai"
+	fmc, err := NewFrontMatterConverter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "date: 2024-01-02 03:04:05\ncustom:\n  date: 2024-01-02 03:04:05\ndates:\n  - 2024-01-02 03:04:05\nd: &d 2024-01-02 03:04:05\nx: *d\n"
+	out, err := fmc.ConvertFrontMatter(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"date: 2024-01-02T03:04:05+08:00",
+		"custom:\n    date: 2024-01-02T03:04:05+08:00",
+		"dates:\n    - 2024-01-02T03:04:05+08:00",
+		"d: 2024-01-02T03:04:05+08:00",
+		"x: 2024-01-02T03:04:05+08:00",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestConvertFrontMatterTOMLNestedTimezone(t *testing.T) {
+	for _, envTZ := range []string{"UTC", "Asia/Shanghai"} {
+		t.Run(envTZ, func(t *testing.T) {
+			t.Setenv("TZ", envTZ)
+			cfg := defaultConfig()
+			cfg.SourceFormat = FormatTOML
+			cfg.Timezone = "Asia/Shanghai"
+			fmc, err := NewFrontMatterConverter(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := "date = 2024-01-02T03:04:05\n[meta]\ndate = 2024-01-02T03:04:05\ndates = [2024-01-02T03:04:05]\n[[posts]]\ndate = 2024-01-02T03:04:05\n"
+			out, err := fmc.ConvertFrontMatter(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{
+				"date: 2024-01-02T03:04:05+08:00",
+				"meta:\n    date: 2024-01-02T03:04:05+08:00",
+				"dates:\n        - 2024-01-02T03:04:05+08:00",
+				"posts:\n    - date: 2024-01-02T03:04:05+08:00",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestConvertFrontMatterRejectsYAMLBlockScalarNullForTOML(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.TargetFormat = FormatTOML
+	fmc, err := NewFrontMatterConverter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{"tags: [a, null]\n", "description:\n"} {
+		if _, err := fmc.ConvertFrontMatter(input); err == nil {
+			t.Fatalf("expected nil conversion error for %q", input)
+		}
+	}
+}
+
+func TestConvertFrontMatterYAMLTimestampVariants(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Timezone = "Asia/Shanghai"
+	fmc, err := NewFrontMatterConverter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := fmc.ConvertFrontMatter("date: 2024-1-2 3:04:05\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "date: 2024-01-02T03:04:05+08:00") {
+		t.Fatalf("non-padded timestamp not converted:\n%s", out)
+	}
+}
+
+func TestNegateNumberOverflowBoundaries(t *testing.T) {
+	cases := []interface{}{
+		int64(math.MinInt64),
+		int8(math.MinInt8),
+		uint64(math.MaxUint64),
+		uint64(math.MaxInt64) + 1,
+	}
+	for _, value := range cases {
+		_, err := negateNumber(value)
+		if !errors.Is(err, ErrNumericOverflow) {
+			t.Errorf("negateNumber(%T(%v)) error = %v, want ErrNumericOverflow", value, value, err)
+		}
+	}
+	got, err := negateNumber(uint64(math.MaxInt64))
+	if err != nil || got != -int64(math.MaxInt64) {
+		t.Fatalf("negateNumber(MaxInt64) = %v, %v", got, err)
+	}
+}
+
 func TestConfigValidateRejectsInvalidTimezone(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Timezone = "Mars/Phobos"
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected invalid timezone error")
 	}
+}
+
+func TestConfigNormalizesFileExtension(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.FileExtension = "md"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FileExtension != ".md" {
+		t.Fatalf("FileExtension = %q, want .md", cfg.FileExtension)
+	}
+	cfg.FileExtension = "   "
+	if err := cfg.Validate(); !errors.Is(err, ErrInvalidFileExtension) {
+		t.Fatalf("empty extension error = %v", err)
+	}
+}
+
+func TestConvertPostsRejectsInvalidPathsBeforeWriting(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "post.md"), []byte("---\ntitle: Post\n---\n\nBody\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	nonDir := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(nonDir, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		src  string
+		dst  string
+	}{
+		{"empty source", "", t.TempDir()},
+		{"whitespace source", "   ", t.TempDir()},
+		{"empty destination", src, ""},
+		{"whitespace destination", src, " \t "},
+		{"source is file", filepath.Join(src, "post.md"), t.TempDir()},
+		{"destination is file", src, nonDir},
+		{"same path", src, src},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dstParent := filepath.Dir(tc.dst)
+			if tc.dst == "" || strings.TrimSpace(tc.dst) == "" {
+				dstParent = t.TempDir()
+			}
+			before := snapshotDir(t, dstParent)
+			err := ConvertPosts(tc.src, tc.dst, defaultConfig())
+			if err == nil {
+				t.Fatal("expected path validation error")
+			}
+			after := snapshotDir(t, dstParent)
+			if before != after {
+				t.Fatalf("directory changed after rejected conversion: before=%q after=%q", before, after)
+			}
+		})
+	}
+}
+
+func TestConvertPostsDoesNotCreateDestinationOnInvalidConfig(t *testing.T) {
+	src := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "new-output")
+	cfg := defaultConfig()
+	cfg.ConversionDirection = "bad"
+	if err := ConvertPosts(src, dst, cfg); err == nil {
+		t.Fatal("expected invalid configuration error")
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatalf("destination created before validation: %v", err)
+	}
+}
+
+func TestConvertPostsAcceptsExtensionWithoutDot(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "post.md"), []byte("---\ntitle: Post\n---\n\nBody\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := defaultConfig()
+	cfg.FileExtension = "md"
+	if err := ConvertPosts(src, dst, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "post.md")); err != nil {
+		t.Fatalf("converted file missing: %v", err)
+	}
+}
+
+func snapshotDir(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return strings.Join(names, "\x00")
 }
 
 func TestConvertPostsPreservesExistingDestinationOnFailure(t *testing.T) {

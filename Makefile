@@ -35,7 +35,7 @@ test:
 
 # bench
 bench:
-	@go test -bench .
+	@go test -run '^$$' -bench . ./tests
 
 # Show help
 help:

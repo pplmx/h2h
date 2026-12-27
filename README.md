@@ -4,8 +4,12 @@
 
 `h2h` is a CLI tool that migrates Markdown posts between Hexo and Hugo by
 converting their front matter. It processes every matching Markdown file under
-a source directory and writes the converted files to a destination directory,
-preserving the directory layout and the post body byte for byte.
+a source directory and writes the converted files to a destination directory.
+The directory layout and body bytes are preserved except for the leading
+newline policy after the closing front matter delimiter: one or two leading
+line breaks are normalized by adding two more (the historical 1→3 and 2→4
+layout), while zero or three-or-more leading line breaks are kept as-is, so
+repeated conversions are idempotent.
 
 ## Features
 
@@ -13,8 +17,12 @@ preserving the directory layout and the post body byte for byte.
 - Reads and writes YAML (`---`) and TOML (`+++`) front matter
 - Maps `permalink`/`slug`, `updated`/`lastmod`, and `sticky`/`weight`;
   numeric `sticky` and `weight` signs are inverted because Hexo ranks higher
-  `sticky` first while Hugo ranks lower `weight` first
-- Interprets timezone-less dates in the configured `--timezone` (default UTC)
+  `sticky` first while Hugo ranks lower `weight` first; values outside the
+  negatable integer range are rejected instead of overflowing
+- Interprets timezone-less dates, including nested maps and lists, in the
+  configured `--timezone` (default UTC), independently of the process timezone
+- Preserves YAML block scalar content and rejects `null` values that TOML
+  cannot represent rather than silently dropping them
 - Writes each output atomically, so a failed conversion never truncates an
   existing destination file
 
@@ -64,10 +72,14 @@ h2h --src source/_posts --dst content/posts --timezone Asia/Shanghai
   contain `---` are no longer truncated.
 - Unknown flags, invalid directions or formats, non-positive concurrency, and
   invalid timezones fail immediately with an error and a non-zero exit code.
+- Empty/whitespace source or destination paths, a non-directory source, a
+  destination that is an existing non-directory file, and using the same path
+  for source and destination are rejected before any file is written.
 - Invalid files are reported to stderr in sorted path order; valid files are
   still converted. The command exits non-zero if any file failed.
 - If the destination directory is inside the source directory, it is skipped
   during the walk so repeated runs do not convert their own output.
+- `--file-extension md` and `.md` are equivalent and normalized to `.md`.
 
 See [docs/usage.md](docs/usage.md) and
 [docs/troubleshooting.md](docs/troubleshooting.md) for details.

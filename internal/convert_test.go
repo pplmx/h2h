@@ -476,6 +476,123 @@ func TestConvertFrontMatterYAMLTimestampVariants(t *testing.T) {
 	}
 }
 
+func TestConvertFrontMatterYAMLTSeparatorTimezone(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	cfg := defaultConfig()
+	cfg.Timezone = "Asia/Shanghai"
+	fmc, err := NewFrontMatterConverter(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "unquoted T separator",
+			input: "date: 2024-01-02T03:04:05\n",
+			want:  "date: 2024-01-02T03:04:05+08:00",
+		},
+		{
+			name:  "unquoted T separator without seconds",
+			input: "date: 2024-01-02T03:04\n",
+			want:  "date: 2024-01-02T03:04:00+08:00",
+		},
+		{
+			name:  "unquoted non-padded T separator",
+			input: "date: 2024-1-2T03:04:05\n",
+			want:  "date: 2024-01-02T03:04:05+08:00",
+		},
+		{
+			name:  "explicit timestamp tag with T separator",
+			input: "date: !!timestamp 2024-01-02T03:04:05\n",
+			want:  "date: 2024-01-02T03:04:05+08:00",
+		},
+		{
+			name:  "unquoted space separator",
+			input: "date: 2024-01-02 03:04:05\n",
+			want:  "date: 2024-01-02T03:04:05+08:00",
+		},
+		{
+			name:  "single-quoted string stays string",
+			input: "date: '2024-01-02T03:04:05'\n",
+			want:  "date: 2024-01-02T03:04:05\n",
+		},
+		{
+			name:  "double-quoted string stays string",
+			input: "date: \"2024-01-02T03:04:05\"\n",
+			want:  "date: 2024-01-02T03:04:05\n",
+		},
+		{
+			name:  "explicit str tag stays string",
+			input: "date: !!str 2024-01-02T03:04:05\n",
+			want:  "date: 2024-01-02T03:04:05\n",
+		},
+		{
+			name:  "explicit offset preserved",
+			input: "date: 2024-01-02T03:04:05Z\n",
+			want:  "date: 2024-01-02T03:04:05Z",
+		},
+		{
+			name:  "regular string with T untouched",
+			input: "title: 2024-01-02Tnotes\n",
+			want:  "title: 2024-01-02Tnotes\n",
+		},
+		{
+			name:  "nested and aliased unquoted T separator",
+			input: "custom:\n  date: 2024-01-02T03:04:05\ndates:\n  - 2024-01-02T03:04:05\nd: &d 2024-01-02T03:04:05\nx: *d\n",
+			want:  "custom:\n    date: 2024-01-02T03:04:05+08:00\nd: 2024-01-02T03:04:05+08:00\ndates:\n    - 2024-01-02T03:04:05+08:00\nx: 2024-01-02T03:04:05+08:00",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := fmc.ConvertFrontMatter(tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Fatalf("output missing %q:\n%s", tc.want, out)
+			}
+		})
+	}
+
+	// Verify YAML-to-TOML distinguishes !!timestamp from !!str unambiguously.
+	tomlCfg := defaultConfig()
+	tomlCfg.Timezone = "Asia/Shanghai"
+	tomlCfg.TargetFormat = FormatTOML
+	tomlFMC, err := NewFrontMatterConverter(tomlCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("unquoted T decodes as timestamp in TOML output", func(t *testing.T) {
+		out, err := tomlFMC.ConvertFrontMatter("date: 2024-01-02T03:04:05\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, "date = 2024-01-02T03:04:05+08:00\n") {
+			t.Fatalf("expected TOML datetime with offset, got:\n%s", out)
+		}
+	})
+	t.Run("quoted and !!str T stay strings in TOML output", func(t *testing.T) {
+		for _, input := range []string{
+			"date: '2024-01-02T03:04:05'\n",
+			"date: \"2024-01-02T03:04:05\"\n",
+			"date: !!str 2024-01-02T03:04:05\n",
+		} {
+			out, err := tomlFMC.ConvertFrontMatter(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, `date = "2024-01-02T03:04:05"`) {
+				t.Fatalf("expected TOML string for %q, got:\n%s", input, out)
+			}
+		}
+	})
+}
+
 func TestNegateNumberOverflowBoundaries(t *testing.T) {
 	cases := []interface{}{
 		int64(math.MinInt64),

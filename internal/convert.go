@@ -510,13 +510,25 @@ func rewriteYAMLTimestamps(node *yaml.Node, location *time.Location, visited map
 	if node.Kind == yaml.AliasNode {
 		return rewriteYAMLTimestamps(node.Alias, location, visited)
 	}
-	if node.Kind == yaml.ScalarNode && node.Tag == "!!timestamp" {
-		parsed, err := parseYAMLTimestamp(node.Value, location)
-		if err != nil {
-			return fmt.Errorf("parsing timestamp %q: %w", node.Value, err)
+	if node.Kind == yaml.ScalarNode {
+		if node.Tag == "!!timestamp" {
+			parsed, err := parseYAMLTimestamp(node.Value, location)
+			if err != nil {
+				return fmt.Errorf("parsing timestamp %q: %w", node.Value, err)
+			}
+			node.Value = parsed.Format(time.RFC3339Nano)
+			return nil
 		}
-		node.Value = parsed.Format(time.RFC3339Nano)
-		return nil
+		// gopkg.in/yaml.v3 leaves unquoted offsetless T-separated datetimes
+		// tagged as !!str with Style == 0; quoted and explicitly tagged values
+		// have a non-zero Style.
+		if node.Tag == "!!str" && node.Style == 0 {
+			if parsed, ok := parseUnquotedLocalYAMLTimestamp(node.Value, location); ok {
+				node.Tag = "!!timestamp"
+				node.Value = parsed.Format(time.RFC3339Nano)
+				return nil
+			}
+		}
 	}
 	for _, child := range node.Content {
 		if err := rewriteYAMLTimestamps(child, location, visited); err != nil {
@@ -607,6 +619,21 @@ func parseYAMLTimestamp(value string, location *time.Location) (time.Time, error
 		lastErr = fmt.Errorf("unsupported timestamp format")
 	}
 	return time.Time{}, lastErr
+}
+
+func parseUnquotedLocalYAMLTimestamp(value string, location *time.Location) (time.Time, bool) {
+	if !strings.ContainsAny(value, "Tt") {
+		return time.Time{}, false
+	}
+	for _, layout := range timestampLayouts {
+		if strings.Contains(layout, "07") || !strings.ContainsAny(layout, "Tt") {
+			continue
+		}
+		if parsed, err := time.ParseInLocation(layout, value, location); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func convertLocalTime(value time.Time, location *time.Location) time.Time {
